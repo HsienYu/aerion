@@ -339,8 +339,7 @@ func (a *App) SaveAllAttachments(messageID string) (string, error) {
 			log.Warn().Err(err).Str("filename", att.Filename).Msg("Failed to extract attachment")
 			continue
 		}
-
-		savePath := filepath.Join(saveDir, att.Filename)
+		savePath := filepath.Join(saveDir, email.SanitizeAttachmentFilename(att.Filename))
 		_, err = downloader.SaveAttachment(att, content, savePath)
 		if err != nil {
 			log.Warn().Err(err).Str("filename", att.Filename).Msg("Failed to save attachment")
@@ -453,8 +452,9 @@ func (a *App) DownloadEncryptedAttachment(messageID, filename, savePath string) 
 
 	// Create a temporary attachment record for SaveAttachment
 	att := &message.Attachment{
+		MessageID:   messageID,
 		Filename:    filename,
-		ContentType: "application/octet-stream",
+		ContentType: detectContentType(filename),
 		Size:        len(content),
 	}
 
@@ -579,8 +579,7 @@ func (a *App) SaveAllEncryptedAttachments(messageID string) (string, error) {
 			log.Warn().Err(err).Str("filename", att.Filename).Msg("Failed to extract encrypted attachment")
 			continue
 		}
-
-		savePath := filepath.Join(saveDir, att.Filename)
+		savePath := filepath.Join(saveDir, email.SanitizeAttachmentFilename(att.Filename))
 		_, err = downloader.SaveAttachment(att, content, savePath)
 		if err != nil {
 			log.Warn().Err(err).Str("filename", att.Filename).Msg("Failed to save encrypted attachment")
@@ -599,7 +598,7 @@ func (a *App) saveAllAttachmentsViaPortal(messageID string, attachments []*messa
 
 	filenames := make([]string, len(attachments))
 	for i, att := range attachments {
-		filenames[i] = att.Filename
+		filenames[i] = email.SanitizeAttachmentFilename(att.Filename)
 	}
 
 	savePaths, err := platform.PortalSaveFiles("Save All Attachments", filenames, defaultDir)
@@ -657,7 +656,7 @@ func (a *App) saveAllEncryptedAttachmentsViaPortal(attachments []*message.Attach
 
 	filenames := make([]string, len(attachments))
 	for i, att := range attachments {
-		filenames[i] = att.Filename
+		filenames[i] = email.SanitizeAttachmentFilename(att.Filename)
 	}
 
 	savePaths, err := platform.PortalSaveFiles("Save All Attachments", filenames, defaultDir)

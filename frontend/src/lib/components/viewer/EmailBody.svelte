@@ -1,6 +1,5 @@
 <script lang="ts">
   import Icon from '@iconify/svelte'
-  import { BrowserOpenURL } from '../../../../wailsjs/runtime/runtime'
   import { GetInlineAttachments, IsImageAllowed, AddImageAllowlist, OpenURL } from '../../../../wailsjs/go/app/App'
   import { getCached, setCache } from '../../stores/inlineAttachmentCache'
   import { setFocusedPane, focusPreviousPane, focusNextPane } from '$lib/stores/keyboard.svelte'
@@ -304,13 +303,6 @@ ${processedHtml}
         toasts.info($_('toast.linkOpened'))
       } catch (err) {
         console.error('[EmailBody] OpenURL failed:', err)
-        // Fallback to direct BrowserOpenURL
-        try {
-          BrowserOpenURL(url)
-          toasts.info($_('toast.linkOpened'))
-        } catch (err2) {
-          console.error('[EmailBody] BrowserOpenURL also failed:', err2)
-        }
       }
     } catch (e) {
       console.error('[EmailBody] Invalid URL:', url, e)

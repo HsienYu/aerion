@@ -126,7 +126,8 @@ func (c *Client) Connect() error {
 			}
 			c.log.Debug().Msg("Upgraded connection to TLS via STARTTLS")
 		} else {
-			c.log.Warn().Msg("STARTTLS not supported by server")
+			c.client.Close()
+			return fmt.Errorf("server does not support STARTTLS while STARTTLS security is required")
 		}
 	}
 

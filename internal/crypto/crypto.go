@@ -16,7 +16,8 @@ import (
 )
 
 const (
-	// keyFileName is the name of the file storing the encryption key
+	// keyFileName stores key-derivation material for fallback encryption.
+	// New format stores only salt; legacy format stored salt+derived-key bytes.
 	keyFileName = "device.key"
 
 	// saltSize is the size of the salt in bytes
@@ -47,17 +48,27 @@ func NewEncryptor(dataDir string) (*Encryptor, error) {
 	return &Encryptor{key: key}, nil
 }
 
-// loadOrCreateKey loads the encryption key from disk, or creates a new one
+// loadOrCreateKey loads key-derivation material from disk, or creates new material.
 func loadOrCreateKey(keyPath string) ([]byte, error) {
-	// Try to read existing key
+	// Try to read existing key-derivation material
 	data, err := os.ReadFile(keyPath)
-	if err == nil && len(data) == keySize+saltSize {
-		// Key file exists, derive key from stored salt and machine-specific data
-		salt := data[:saltSize]
-		return deriveKey(salt), nil
+	if err == nil {
+		switch len(data) {
+		case saltSize:
+			// Current format: salt-only
+			return deriveKey(data), nil
+		case saltSize + keySize:
+			// Legacy format: salt + derived key bytes.
+			// Keep compatibility, but rewrite to salt-only format.
+			salt := data[:saltSize]
+			if writeErr := os.WriteFile(keyPath, salt, 0600); writeErr != nil {
+				return nil, fmt.Errorf("failed to migrate legacy key material: %w", writeErr)
+			}
+			return deriveKey(salt), nil
+		}
 	}
 
-	// Generate new key
+	// Generate new key-derivation material
 	salt := make([]byte, saltSize)
 	if _, err := io.ReadFull(rand.Reader, salt); err != nil {
 		return nil, fmt.Errorf("failed to generate salt: %w", err)
@@ -65,18 +76,12 @@ func loadOrCreateKey(keyPath string) ([]byte, error) {
 
 	key := deriveKey(salt)
 
-	// Store salt (we can regenerate key from salt + machine data)
-	keyData := make([]byte, saltSize+keySize)
-	copy(keyData[:saltSize], salt)
-	copy(keyData[saltSize:], key)
-
 	// Create directory if needed
 	if err := os.MkdirAll(filepath.Dir(keyPath), 0700); err != nil {
 		return nil, fmt.Errorf("failed to create key directory: %w", err)
 	}
-
-	// Write key file with restricted permissions
-	if err := os.WriteFile(keyPath, keyData, 0600); err != nil {
+	// Write only salt with restricted permissions.
+	if err := os.WriteFile(keyPath, salt, 0600); err != nil {
 		return nil, fmt.Errorf("failed to write key file: %w", err)
 	}
 

@@ -202,30 +202,101 @@ func getFilename(part *gomessage.Entity) string {
 	return "attachment" + ext
 }
 
+// SanitizeAttachmentFilename normalizes potentially untrusted attachment filenames
+// to a safe basename that cannot escape a target directory.
+func SanitizeAttachmentFilename(filename string) string {
+	filename = strings.TrimSpace(filename)
+	filename = strings.ReplaceAll(filename, "\x00", "")
+	filename = strings.ReplaceAll(filename, "\\", "/")
+	filename = filepath.Base(filepath.Clean(filename))
+	filename = strings.TrimSpace(filename)
+	filename = strings.ReplaceAll(filename, "/", "_")
+	filename = strings.ReplaceAll(filename, "\\", "_")
+	if filename == "" || filename == "." || filename == ".." {
+		return "attachment.bin"
+	}
+	return filename
+}
+
+func safeMessageDirName(messageID string) string {
+	const fallback = "unknown"
+	if messageID == "" {
+		return fallback
+	}
+
+	if len(messageID) > 8 {
+		messageID = messageID[:8]
+	}
+
+	var b strings.Builder
+	for _, r := range messageID {
+		switch {
+		case r >= 'a' && r <= 'z':
+			b.WriteRune(r)
+		case r >= 'A' && r <= 'Z':
+			b.WriteRune(r)
+		case r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r == '-' || r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+
+	s := strings.Trim(b.String(), "_")
+	if s == "" || s == "." || s == ".." {
+		return fallback
+	}
+	return s
+}
+
+func joinWithinRoot(root, filename string) (string, error) {
+	root = filepath.Clean(root)
+	candidate := filepath.Clean(filepath.Join(root, filename))
+	rel, err := filepath.Rel(root, candidate)
+	if err != nil {
+		return "", fmt.Errorf("failed to compute safe path: %w", err)
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("refusing path outside attachment directory")
+	}
+	return candidate, nil
+}
+
 // SaveAttachment saves attachment content to disk
 func (d *AttachmentDownloader) SaveAttachment(att *message.Attachment, content []byte, customPath string) (string, error) {
 	var savePath string
 
 	if customPath != "" {
 		// Use custom path provided by user
-		savePath = customPath
+		savePath = filepath.Clean(customPath)
 	} else {
 		// Save to default attachments directory
 		// Create subdirectory based on message ID for organization
-		subDir := filepath.Join(d.attachmentsDir, att.MessageID[:8])
-		if err := os.MkdirAll(subDir, 0755); err != nil {
+		subDir := filepath.Join(d.attachmentsDir, safeMessageDirName(att.MessageID))
+		if err := os.MkdirAll(subDir, 0700); err != nil {
 			return "", fmt.Errorf("failed to create attachment directory: %w", err)
 		}
+		safeFilename := SanitizeAttachmentFilename(att.Filename)
 
 		// Generate unique filename to avoid conflicts
-		savePath = filepath.Join(subDir, att.Filename)
+		var pathErr error
+		savePath, pathErr = joinWithinRoot(subDir, safeFilename)
+		if pathErr != nil {
+			return "", pathErr
+		}
 
 		// If file exists, append a number
 		if _, err := os.Stat(savePath); err == nil {
-			ext := filepath.Ext(att.Filename)
-			base := att.Filename[:len(att.Filename)-len(ext)]
+			ext := filepath.Ext(safeFilename)
+			base := strings.TrimSuffix(safeFilename, ext)
 			for i := 1; ; i++ {
-				savePath = filepath.Join(subDir, fmt.Sprintf("%s_%d%s", base, i, ext))
+				candidatePath, pathErr := joinWithinRoot(subDir, fmt.Sprintf("%s_%d%s", base, i, ext))
+				if pathErr != nil {
+					return "", pathErr
+				}
+				savePath = candidatePath
 				if _, err := os.Stat(savePath); os.IsNotExist(err) {
 					break
 				}
